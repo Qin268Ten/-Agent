@@ -1,0 +1,116 @@
+/* ---- Config：主题色与全局变量 ---- */
+:root {
+    --scrollbar-thumb: #cbd5e1;
+    --scrollbar-thumb-hover: #94a3b8;
+}
+
+/* ---- 滚动条 ---- */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 3px;
+}
+.dark ::-webkit-scrollbar-thumb {
+    background: #475569;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+}
+
+/* ---- 打字动画（AI 思考中气泡） ---- */
+.typing-dot {
+    animation: typing 1.4s infinite ease-in-out both;
+}
+.typing-dot:nth-child(1) { animation-delay: -0.32s; }
+.typing-dot:nth-child(2) { animation-delay: -0.16s; }
+@keyframes typing {
+    0%, 80%, 100% { transform: scale(0); }
+    40% { transform: scale(1); }
+}
+
+/* ---- 主题渐变 ---- */
+.bg-gradient-primary {
+    background: linear-gradient(135deg, #3b82f6 0%, #10b981 100%);
+}
+
+/* ---- 明暗主题切换过渡 ---- */
+body, aside, main, header, div, button, textarea, a, span, p, h1, h2, h3 {
+    transition: background-color 0.25s ease, color 0.25s ease, border-color 0.25s ease;
+}
+
+/* ---- 右侧子项统一交互：点击框内等效放大 + 平滑展开小字，不改变外部网格/列表排版 ---- */
+.zoom-cell {
+    position: relative;
+    cursor: pointer;
+    transform-origin: center;
+    will-change: transform;
+    transition:
+        transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+        border-color 0.28s ease,
+        background-color 0.28s ease;
+}
+.zoom-cell .zoom-detail {
+    visibility: hidden;
+    opacity: 0;
+    transform: translateY(3px);
+    min-height: 1.2em;
+    white-space: normal;
+    transition:
+        opacity 0.22s ease,
+        transform 0.22s ease,
+        visibility 0s linear 0.22s;
+}
+.zoom-cell-expanded {
+    transform: translateY(-2px) scale(1.06);
+    z-index: 10;
+    border-color: #60a5fa;
+    box-shadow: 0 10px 24px -6px rgba(15, 23, 42, 0.22);
+}
+.zoom-cell-expanded .zoom-detail {
+    visibility: visible;
+    opacity: 1;
+    transform: translateY(0);
+    transition:
+        opacity 0.3s ease 0.04s,
+        transform 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.04s,
+        visibility 0s linear 0s;
+}
+
+/* ---- 打印 / 导出 PDF：只保留右侧行程面板 ---- */
+@media print {
+    body {
+        display: block;
+        height: auto;
+        overflow: visible;
+        background: #ffffff;
+    }
+    body > aside:first-of-type,
+    body > main {
+        display: none !important;
+    }
+    body > aside:last-of-type {
+        display: flex !important;
+        width: 100% !important;
+        height: auto;
+        border-left: none;
+        overflow: visible;
+    }
+    #planContent {
+        overflow: visible !important;
+        height: auto !important;
+    }
+    #exportBtn {
+        display: none !important;
+    }
+    #dailyPlanList > div,
+    #overviewCard, #hotelCard, #transportCard, #budgetCard, #validationCard {
+        break-inside: avoid;
+    }
+}
