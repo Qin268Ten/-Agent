@@ -168,6 +168,7 @@ python app.py
 ## 📚 文档索引
 
 - [USAGE.md](USAGE.md) — 完整使用教程（安装、配置、种子库、前端/API 操作、日志、FAQ）
+- [TOOL_CALLING_SPEC.md](TOOL_CALLING_SPEC.md) — LLM Tool-Calling 规格（可使用 Tool / 非使用 Tools）
 - [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) — 目录结构与模块职责
 - [WORKFLOW.md](WORKFLOW.md) — 核心流程状态机（interrupt / retry）
 - [STATE_SCHEMA.md](STATE_SCHEMA.md) — TripState 字段所有权规范

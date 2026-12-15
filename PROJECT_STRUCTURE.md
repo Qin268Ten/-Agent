@@ -40,6 +40,7 @@ D:\Trip_Agent\
 ├── 子Agents/                 # 各子 Agent 设定文档
 ├── README.md                 # 项目说明（功能、架构、快速开始、API、限制）
 ├── USAGE.md                  # 完整使用教程（安装、配置、种子库、前端/API 使用、FAQ）
+├── TOOL_CALLING_SPEC.md      # LLM Tool-Calling 规格（可使用 Tool / 非使用 Tools，待实施）
 ├── .env                      # 环境变量（OLLAMA_*, AMAP_KEY, CHECKPOINTER_*, FLASK_*, LOG_* 等）
 ├── .env.example              # 环境变量模板（提交到 Git）
 ├── AGENTS.md / Agent.md / SOUL.md / STATE_SCHEMA.md / WORKFLOW.md / CODE_STYLE.md / FRONTEND_DESIGN.md / Query预清洗.md
