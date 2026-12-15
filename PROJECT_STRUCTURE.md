@@ -38,11 +38,14 @@ D:\Trip_Agent\
 │   ├── china_places.parquet  # Overture 原始 place 数据（1.2GB）
 │   └── Location/             # 地理数据相关脚本
 ├── 子Agents/                 # 各子 Agent 设定文档
+├── README.md                 # 项目说明（功能、架构、快速开始、API、限制）
+├── USAGE.md                  # 完整使用教程（安装、配置、种子库、前端/API 使用、FAQ）
 ├── .env                      # 环境变量（OLLAMA_*, AMAP_KEY, CHECKPOINTER_*, FLASK_*, LOG_* 等）
 ├── .env.example              # 环境变量模板（提交到 Git）
 ├── AGENTS.md / Agent.md / SOUL.md / STATE_SCHEMA.md / WORKFLOW.md / CODE_STYLE.md / FRONTEND_DESIGN.md / Query预清洗.md
 ├── PROJECT_STRUCTURE.md      # 本文件
-├── requirements.txt          # 依赖锁定
+├── requirements.txt          # 运行依赖
+├── requirements-seed.txt     # 重建离线种子库所需依赖
 └── .venv/                    # 项目虚拟环境
 ```
 

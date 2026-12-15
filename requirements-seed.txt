@@ -1,0 +1,4 @@
+# 仅重建离线景点种子库（data/attractions_seed.json）时需要
+pyarrow==26.0.1
+numpy==2.4.6
+overturemaps==2.1.2
