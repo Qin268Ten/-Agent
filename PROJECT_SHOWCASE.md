@@ -253,7 +253,7 @@ supervisor_node(state)
 
 ## 9. 已知限制与后续方向
 
-- 酒店/交通为确定性 mock 数据与公式估算；**实时票价/余票 API 无法获取，爬虫方案实测不可行**（2026-12-16 单次探测：12306 `leftTicket/queryZ` 跳转 `error.html` 网络错误页、携程机票 HTTP 432 `whaleguard` 风控拦截、去哪儿返回 JS 挑战页、携程酒店页为前端渲染页无法稳定解析，且存在反爬/ToS 合规风险，故不做每日爬取）；如获得官方 API Key 仅需替换 `mock_api.py`；船票暂按 1 元/km。
+- 酒店/交通为确定性 mock 数据与公式估算；**实时票价/余票 API 无法获取，爬虫方案实测不可行**（2026-12-16 单次探测：12306 `leftTicket/queryZ` 跳转 `error.html` 网络错误页、携程机票 HTTP 432 `whaleguard` 风控拦截、去哪儿被重定向到首页壳页且无航班数据、携程酒店页未直接包含可解析价格，且存在反爬/ToS 合规风险，故不做每日爬取）；如获得官方 API Key 仅需替换 `mock_api.py`；船票暂按 1 元/km。
 - 种子库票价/营业时间为类别估算值；OSM 仅解析 node/way（不含 relation）；小众景点仍可能无记录。
 - planner 偏好"美食"暂无对应景点类别（列入后续规划）。
 - Tool-Calling 与 Supervisor 在 4B 上实测可用，但时延约 2 倍、样本量仍有限，灰度开关默认关闭；`sort_route` 可选工具未启用。
