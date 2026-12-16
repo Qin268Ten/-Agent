@@ -11,7 +11,10 @@ from langgraph.graph import END, START, StateGraph
 from core.agents.analyst import analyst_node
 from core.agents.booker import booker_node
 from core.agents.budgeter import budgeter_node
+from core.agents.memory_writer import memory_writer_node
 from core.agents.planner import planner_node
+from core.agents.reflector import reflector_node
+from core.agents.supervisor import is_supervisor_enabled, route_from_supervisor, supervisor_node
 from core.agents.validator import MAX_RETRY, validator_node
 from core.logging_setup import get_logger
 from core.state import TripState
@@ -68,23 +71,51 @@ def route_after_validation(state: TripState) -> str:
 
 
 def build_graph(checkpointer=None):
-    """构建并编译 5-Agent 状态图。"""
+    """构建并编译 5-Agent + 反思/记忆状态图；SUPERVISOR_AUTONOMY=true 时改用 supervisor 自主路由。"""
     builder = StateGraph(TripState)
     builder.add_node("analyst", analyst_node)
     builder.add_node("planner", planner_node)
     builder.add_node("booker", booker_node)
     builder.add_node("budgeter", budgeter_node)
     builder.add_node("validator", validator_node)
-    builder.add_edge(START, "analyst")
-    builder.add_edge("analyst", "planner")
-    builder.add_edge("planner", "booker")
-    builder.add_edge("booker", "budgeter")
-    builder.add_edge("budgeter", "validator")
-    builder.add_conditional_edges(
-        "validator",
-        route_after_validation,
-        {"planner": "planner", "end": END},
-    )
+    builder.add_node("reflector", reflector_node)
+    builder.add_node("memory_writer", memory_writer_node)
+    if is_supervisor_enabled():
+        # 阶段 2：supervisor 自主路由替代固定边；validator 仍是最高裁决与重试计数
+        builder.add_node("supervisor", supervisor_node)
+        builder.add_edge(START, "supervisor")
+        builder.add_edge("analyst", "supervisor")
+        builder.add_edge("planner", "supervisor")
+        builder.add_edge("booker", "supervisor")
+        builder.add_edge("budgeter", "supervisor")
+        builder.add_edge("validator", "reflector")
+        builder.add_edge("reflector", "supervisor")
+        builder.add_conditional_edges(
+            "supervisor",
+            route_from_supervisor,
+            {
+                "analyst": "analyst",
+                "planner": "planner",
+                "booker": "booker",
+                "budgeter": "budgeter",
+                "validator": "validator",
+                "finish": "memory_writer",
+            },
+        )
+        builder.add_edge("memory_writer", END)
+    else:
+        builder.add_edge(START, "analyst")
+        builder.add_edge("analyst", "planner")
+        builder.add_edge("planner", "booker")
+        builder.add_edge("booker", "budgeter")
+        builder.add_edge("budgeter", "validator")
+        builder.add_edge("validator", "reflector")
+        builder.add_conditional_edges(
+            "reflector",
+            route_after_validation,
+            {"planner": "planner", "end": "memory_writer"},
+        )
+        builder.add_edge("memory_writer", END)
     return builder.compile(checkpointer=checkpointer or get_checkpointer())
 
 

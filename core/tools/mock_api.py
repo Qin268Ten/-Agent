@@ -49,6 +49,8 @@ TRANSPORT_MODE_SPECS = (
     ("ship", "船", SHIP_HOURS_PER_100KM, ("09:00", "15:00", "21:00"), "三等舱"),
 )
 SEED_FILE = PROJECT_ROOT / "data" / "attractions_seed.json"  # 离线景点种子库
+PRIMARY_SEED_SOURCE = "overture_places"   # 第一数据源标记（其余非 OSM 记录也归入第一数据源）
+SECONDARY_SEED_SOURCE = "osm"             # 第二数据源标记：第一数据源搜不到时回退使用
 SEED_PREF_MATCH_SCORE = 2.0    # 偏好命中的排序加分
 SEED_CONFIDENCE_WEIGHT = 0.8   # 置信度在排序分中的权重
 AMAP_BASE_URL = "https://restapi.amap.com/v3"  # 高德 Web 服务地址
@@ -345,19 +347,35 @@ def get_weather(destination: str) -> list[dict]:
 
 
 def _load_seed() -> dict:
-    """惰性加载离线景点种子库并建立 城市->列表 / 名称->记录 索引。"""
+    """惰性加载离线景点种子库并建立 第一/第二数据源 城市索引与名称索引。"""
     global _SEED_INDEX
     if _SEED_INDEX is None:
-        index = {"by_destination": {}, "by_name": {}}
+        index = {"primary": {}, "secondary": {}, "by_name": {}}
         if SEED_FILE.exists():
             data = json.loads(SEED_FILE.read_text(encoding="utf-8"))
             for rec in data.get("attractions", []):
                 dest = _normalize_destination(rec.get("destination", ""))
                 rec["_dest_key"] = dest
-                index["by_destination"].setdefault(dest, []).append(rec)
-                index["by_name"].setdefault(rec.get("name", ""), rec)
+                bucket = "secondary" if rec.get("source") == SECONDARY_SEED_SOURCE else "primary"
+                index[bucket].setdefault(dest, []).append(rec)
+                name = rec.get("name", "")
+                old = index["by_name"].get(name)
+                if old is None or (old.get("source") == SECONDARY_SEED_SOURCE and bucket == "primary"):
+                    index["by_name"][name] = rec
         _SEED_INDEX = index
     return _SEED_INDEX
+
+
+def _seed_destination_records(dest_key: str) -> tuple[list[dict], str]:
+    """按数据源优先级取目的地种子记录：第一数据源有则用，搜不到再回退第二数据源（OSM）。"""
+    seed = _load_seed()
+    primary = seed["primary"].get(dest_key) or []
+    if primary:
+        return primary, "primary"
+    secondary = seed["secondary"].get(dest_key) or []
+    if secondary:
+        return secondary, "secondary"
+    return [], "none"
 
 
 def _seed_candidate(rec: dict, preferences: list[str]) -> dict:
@@ -451,10 +469,10 @@ def _build_attraction(destination: str, tpl) -> dict:
     }
 
 
-def _seed_pool(destination: str) -> list[dict]:
-    """目的地种子库全部候选（不截断），供用户指定景点匹配使用。"""
+def _seed_pool(destination: str, bucket: str = "primary") -> list[dict]:
+    """指定数据源桶（primary/secondary）下目的地全部候选（不截断），供用户指定景点匹配使用。"""
     seed = _load_seed()
-    return [_seed_candidate(rec, []) for rec in seed["by_destination"].get(_normalize_destination(destination), [])]
+    return [_seed_candidate(rec, []) for rec in seed[bucket].get(_normalize_destination(destination), [])]
 
 
 def _match_attraction_in_pool(pool: list[dict], query: str) -> dict | None:
@@ -477,15 +495,20 @@ def _match_attraction_in_pool(pool: list[dict], query: str) -> dict | None:
 
 
 def find_attraction_by_name(destination: str, name: str) -> dict | None:
-    """按名称查找真实景点：先查种子库，未命中再查高德缓存/拉取结果。"""
+    """按名称查找真实景点：第一数据源种子库 → 第二数据源种子库 → 高德缓存/拉取结果。"""
     query = " ".join(str(name or "").split())
     if not query:
         return None
-    hit = _match_attraction_in_pool(_seed_pool(destination), query)
-    if hit is not None:
-        return hit
+    for bucket in ("primary", "secondary"):
+        hit = _match_attraction_in_pool(_seed_pool(destination, bucket), query)
+        if hit is not None:
+            return hit
     amap_pool = [_seed_candidate(rec, []) for rec in _fetch_amap_attractions(destination)]
-    return _match_attraction_in_pool(amap_pool, query)
+    hit = _match_attraction_in_pool(amap_pool, query)
+    if hit is None:
+        logger.info("tool_degrade | tool=find_attraction_by_name | reason=not_found | destination=%s name=%s",
+                    destination, query)
+    return hit
 
 
 def find_attractions(destination: str, names: list[str]) -> tuple[list[str], list[str]]:
@@ -519,12 +542,15 @@ def get_attractions_by_names(destination: str, names: list[str]) -> list[dict]:
 
 def search_attractions(destination: str, preferences: list[str] | None = None,
                        top_k: int = DEFAULT_ATTRACTION_TOP_K) -> list[dict]:
-    """按目的地 + 偏好返回候选景点：高德实时 POI 与离线种子库合并去重，均无命中回退模板。"""
+    """按目的地 + 偏好返回候选景点：第一数据源种子库（搜不到回退第二数据源 OSM）与高德实时 POI 合并去重，均无命中回退模板。"""
     prefs = preferences or []
     dest_key = _normalize_destination(destination)
 
-    seed = _load_seed()
-    seed_items = [_seed_candidate(rec, prefs) for rec in seed["by_destination"].get(dest_key, [])]
+    records, bucket = _seed_destination_records(dest_key)
+    if bucket == "secondary":
+        logger.info("seed_source_fallback | destination=%s primary_empty -> secondary(osm) count=%d",
+                    dest_key, len(records))
+    seed_items = [_seed_candidate(rec, prefs) for rec in records]
     amap_items = []
     for rec in _fetch_amap_attractions(destination):
         item = _candidate_from_record(rec, prefs)
@@ -532,8 +558,16 @@ def search_attractions(destination: str, preferences: list[str] | None = None,
         item["match_score"] = (SEED_PREF_MATCH_SCORE if item["match_score"] else 0.0) \
             + AMAP_LIVE_BONUS + rating_bonus
         amap_items.append(item)
+    if not amap_items and seed_items:
+        logger.info("tool_degrade | tool=search_attractions | reason=amap_empty | fallback=seed_store | destination=%s",
+                    dest_key)
+    elif not seed_items and amap_items:
+        logger.info("tool_degrade | tool=search_attractions | reason=seed_empty | fallback=amap_live | destination=%s",
+                    dest_key)
     if seed_items or amap_items:
         return _merge_ranked(seed_items, amap_items, top_k)
+    logger.info("tool_degrade | tool=search_attractions | reason=no_results | fallback=template | destination=%s",
+                dest_key)
 
     items = []
     for tpl in _ATTRACTION_TEMPLATES:
@@ -555,12 +589,14 @@ def _infer_spec(name: str, destination: str | None = None) -> dict | None:
 
 
 def _seed_hours(attraction_name: str, destination: str | None) -> dict | None:
-    """从种子库按（城市, 名称）查找开放时间，缺失城市时按名称全局查找。"""
+    """查种子库开放时间：按第一数据源 → 第二数据源（同城）查找，缺失城市时按名称全局查找。"""
     seed = _load_seed()
     if destination:
-        for rec in seed["by_destination"].get(_normalize_destination(destination), []):
-            if rec.get("name") == attraction_name:
-                return rec
+        dest_key = _normalize_destination(destination)
+        for bucket in ("primary", "secondary"):
+            for rec in seed[bucket].get(dest_key, []):
+                if rec.get("name") == attraction_name:
+                    return rec
     return seed["by_name"].get(attraction_name)
 
 
@@ -632,20 +668,22 @@ def mock_search_hotels(destination: str, nights: int, guests: int = 2,
 
 
 def _city_centroids() -> dict[str, tuple[float, float]]:
-    """从种子库聚合每个目的地的平均经纬度（至少有 N 条景点记录），供 300km 随机推荐使用。"""
+    """从种子库（两数据源合并）聚合每个目的地的平均经纬度（至少有 N 条景点记录），供 300km 随机推荐使用。"""
     global _CITY_CENTROIDS
     if _CITY_CENTROIDS is None:
-        sums: dict[str, list[float]] = {}
+        coords_by_dest: dict[str, list[tuple[float, float]]] = {}
         seed = _load_seed()
-        for dest, recs in seed["by_destination"].items():
-            coords = [(r.get("lat"), r.get("lng")) for r in recs
-                      if r.get("lat") is not None and r.get("lng") is not None]
-            if len(coords) >= SUGGEST_DESTINATION_MIN_SEED_COUNT:
-                sums[dest] = [
-                    sum(c[0] for c in coords) / len(coords),
-                    sum(c[1] for c in coords) / len(coords),
-                ]
-        _CITY_CENTROIDS = {dest: (v[0], v[1]) for dest, v in sums.items()}
+        for bucket in ("primary", "secondary"):
+            for dest, recs in seed[bucket].items():
+                coords_by_dest.setdefault(dest, []).extend(
+                    (r.get("lat"), r.get("lng")) for r in recs
+                    if r.get("lat") is not None and r.get("lng") is not None
+                )
+        _CITY_CENTROIDS = {
+            dest: (sum(c[0] for c in coords) / len(coords), sum(c[1] for c in coords) / len(coords))
+            for dest, coords in coords_by_dest.items()
+            if len(coords) >= SUGGEST_DESTINATION_MIN_SEED_COUNT
+        }
     return _CITY_CENTROIDS
 
 
@@ -688,6 +726,26 @@ def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     d_lambda = math.radians(lng2 - lng1)
     a = math.sin(d_phi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2) ** 2
     return 2 * radius * math.asin(math.sqrt(a))
+
+
+def calculate_distance(origin: str, destination: str) -> dict:
+    """两城市直线距离与火车/飞机/船预计耗时（高德地理编码 + haversine）。"""
+    origin_name = _normalize_destination(origin)
+    destination_name = _normalize_destination(destination)
+    o_geo = _amap_geocode(origin_name) if origin_name else None
+    d_geo = _amap_geocode(destination_name) if destination_name else None
+    if not o_geo or not d_geo:
+        return {"origin": origin_name, "destination": destination_name,
+                "error": "地理编码失败，无法计算距离"}
+    distance_km = round(_haversine_km(o_geo["lat"], o_geo["lng"], d_geo["lat"], d_geo["lng"]), 1)
+    return {
+        "origin": origin_name,
+        "destination": destination_name,
+        "distance_km": distance_km,
+        "train_hours": round(distance_km / 100.0 * TRAIN_HOURS_PER_100KM, 2),
+        "flight_hours": round(distance_km / 100.0 * FLIGHT_HOURS_PER_100KM, 2),
+        "ship_hours": round(distance_km / 100.0 * SHIP_HOURS_PER_100KM, 2),
+    }
 
 
 def _format_duration(hours: float) -> str:

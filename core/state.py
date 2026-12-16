@@ -16,16 +16,28 @@ OWNERS: dict[str, str] = {
     "preferences": "analyst",
     "origin": "analyst",
     "must_visit": "analyst",
+    "scheduled_visits": "analyst",
     "missing_info": "analyst",
     "interrupt_question": "analyst",
     "daily_plan": "planner",
+    "plan_revision": "planner",
+    "planner_tool_notes": "planner",
     "hotel_options": "booker",
     "transport_options": "booker",
+    "service_revision": "booker",
     "cost_summary": "budgeter",
+    "budget_revision": "budgeter",
     "validation_result": "validator",
     "validation_reason": "validator",
     "retry_count": "validator",
     "final_warning": "validator",
+    "validated_revision": "validator",
+    "supervisor_route": "supervisor",
+    "supervisor_reason": "supervisor",
+    "supervisor_steps": "supervisor",
+    "planner_hint": "supervisor",
+    "supervisor_self_fixes": "supervisor",
+    "reflection": "reflection",
 }
 
 
@@ -42,24 +54,40 @@ class TripState(TypedDict, total=False):
     preferences: list[str]
     origin: str
     must_visit: list[str]
+    scheduled_visits: list[dict]  # [{"day": int, "name": str}] 指定第几天去某景点
     missing_info: list[str]
     interrupt_question: str
 
     # planner
     daily_plan: list[dict]
+    plan_revision: int              # planner 每次生成/修订 +1，供 supervisor 判断产出新鲜度
+    planner_tool_notes: list[dict]  # 本次规划工具调用摘要（tool/ok/summary），供 reflection 记录
 
     # booker
     hotel_options: list[dict]
     transport_options: list[dict]
+    service_revision: int           # booker 执行时对应的 plan_revision
 
     # budgeter
     cost_summary: dict
+    budget_revision: int            # budgeter 执行时对应的 plan_revision
 
     # validator
     validation_result: Literal["PASS", "FAIL"]
     validation_reason: str
     retry_count: int
     final_warning: str
+    validated_revision: int         # validator 执行时对应的 plan_revision
+
+    # supervisor（阶段 2）
+    supervisor_route: str           # 最近一次决策的下一步
+    supervisor_reason: str          # 决策理由
+    supervisor_steps: int           # 已执行决策步数（硬上限 12）
+    planner_hint: str               # supervisor 给 planner 的修正提示（如预算超支重排）
+    supervisor_self_fixes: int      # 预算超支自主打回 planner 的已用次数（上限 1）
+
+    # reflection（阶段 3）
+    reflection: list[dict]          # 失败原因、已尝试方案、工具摘要与修正建议
 
 
 class ImmutableFieldError(Exception):

@@ -55,4 +55,7 @@ def budgeter_node(state: TripState) -> dict:
     cost_summary = {**summary, "summary_text": advice.summary_text, "advice": advice.advice}
     logger.info("done | total=%s budget=%s over_budget=%s diff=%s advice_count=%d",
                 summary["total"], summary["budget"], summary["over_budget"], summary["diff"], len(advice.advice))
-    return guard_update("budgeter", {"cost_summary": cost_summary}, state)
+    return guard_update("budgeter", {
+        "cost_summary": cost_summary,
+        "budget_revision": int(state.get("plan_revision", 0)),
+    }, state)

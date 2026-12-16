@@ -1,6 +1,6 @@
 # TOOL_CALLING_SPEC.md — LLM Tool-Calling 规格（可使用 Tool / 非使用 Tools）
 
-> 状态：规格已定，待实施（明日开始）。实施前保持现有确定性链路不变，通过开关灰度切换。
+> 状态：**已实施（2026-12-16）**。planner 新增 tool-calling 分支（默认 `PLANNER_TOOL_CALLING=false` 关闭，开启后失败自动回退确定性链路）；可选 `sort_route` 未启用。
 
 ## 1. 目标
 
@@ -105,9 +105,16 @@ planner_node
 
 ## 8. 验收标准（实施完成后逐条验证）
 
-- [ ] 开关关闭：全部既有回归场景行为不变（完整需求、缺信息追问、随机目的地、预算不限、必去景点、7 天去重、超预算重试）。
-- [ ] 开关开启：planner 日志可看到至少一次真实 `tool_call`（如查开放时间/天气/搜景点），且最终 `PlannerOutput` 合法。
-- [ ] 工具调用轮次 ≤3、次数 ≤6；单次 tool 超时/报错不会导致节点崩溃（返回 error 并降级）。
-- [ ] 工具返回之外编造的景点名被 `_normalize_plan` 剔除，validator 最终 PASS。
-- [ ] 必去景点、闭馆日、全行程去重规则在 tool-calling 模式下仍成立。
-- [ ] qwen3.5:4b tool-calling 成功率实测记录；若不稳定则默认保持开关关闭并在文档说明。
+- [x] 开关关闭：既有回归行为不变（实测杭州 3 日完整需求 32.0s PASS，未出现 `tool_calling`/`tool_call` 日志）。
+- [x] 开关开启：planner 日志出现真实 `tool_call`（`get_opening_hours` / `get_weather` / `search_attractions` 等），最终 `PlannerOutput` 合法；端到端上海 3 日（含必去+第三天去迪士尼）39.9s PASS，第 3 天为上海迪士尼乐园。
+- [x] 工具调用轮次 ≤3、次数 ≤6：北京 5 日实测第 3 轮模型请求 15 个工具调用，仅执行到总数上限 6，其余回填“已达上限”错误，最终仍成功输出；单次工具异常返回 `{"error": ...}` 日志 `ok=False`，节点不崩溃；tool 分支任何异常回退确定性流程（单测覆盖）。
+- [x] 编造景点名被 `_normalize_plan` 剔除（单测：`编造火星乐园` 被丢弃；`search_attractions` 工具返回的景点并入候选后 `豫园` 可保留）；validator 最终 PASS。
+- [x] 必去景点、指定日程、闭馆日、全行程去重规则在 tool-calling 模式下仍成立（统一走后处理 `_normalize_plan` + `_ensure_required_items` + `_ensure_scheduled_items`）。
+- [x] qwen3.5:4b tool-calling 实测：5/5 次 planner 调用成功产出合法 `PlannerOutput`（上海 3 日带日程 39.9s、北京 5 日 38.1s、成都 2 日 23.6s、西安 4 日 27.6s、另 1 次上海实测 30.3s）；每轮 1~3 轮、实际执行 3~6 次工具调用。**仍保持默认关闭**（4B 稳定性需更多样本验证，配置 `PLANNER_TOOL_CALLING=true` 可开启）。
+
+### 实施记录（2026-12-16）
+- `core/tools/mock_api.py`：新增 `calculate_distance`（高德地理编码 + haversine，输出距离与火车/飞机/船预计耗时），导出 `find_attraction_by_name`。
+- `core/tools/agent_tools.py`：新增 5 个只读 `@tool`（`search_attractions`、`get_opening_hours`、`get_weather`、`find_attraction_by_name`、`calculate_distance`），统一截断（字符串 ≤500 字、列表 ≤12 条）、异常降级 `{"error": ...}`、日志 `tool_call | name=... | args=... | elapsed=... | ok=...`；`sort_route` 可选未启用。
+- `core/agents/llm.py`：新增 `invoke_with_tools`（`bind_tools` 多轮循环、`MAX_TOOL_ROUNDS`/`MAX_TOOL_CALLS=6` 上限、白名单校验、ToolMessage 回填截断 ≤1200 字、日志 `llm_tool_round`/`llm_structured mode=tools`、失败抛错）。
+- `core/agents/planner.py`：新增开关 `PLANNER_TOOL_CALLING`（默认 false）与 `PLANNER_MAX_TOOL_ROUNDS`（默认 3）；tool 分支异常回退确定性 `invoke_structured`；工具返回的景点并入候选池；统一后处理 `_normalize_plan` / `_ensure_required_items` / `_ensure_scheduled_items`。
+- `.env` / `.env.example`：新增 `PLANNER_TOOL_CALLING=false`、`PLANNER_MAX_TOOL_ROUNDS=3`。

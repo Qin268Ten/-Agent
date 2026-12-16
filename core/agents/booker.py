@@ -35,4 +35,8 @@ def booker_node(state: TripState) -> dict:
     by_mode = {m: [o["code"] for o in transports if o["mode"] == m] for m in ("train", "flight", "ship")}
     logger.info("done | origin=%s destination=%s nights=%d hotels=%s transport=%s",
                 origin, destination, nights, [h["name"] for h in hotels], by_mode)
-    return guard_update("booker", {"hotel_options": hotels, "transport_options": transports}, state)
+    return guard_update("booker", {
+        "hotel_options": hotels,
+        "transport_options": transports,
+        "service_revision": int(state.get("plan_revision", 0)),
+    }, state)

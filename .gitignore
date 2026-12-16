@@ -11,6 +11,10 @@ __pycache__/
 data/checkpoints.db*
 data/*.log*
 data/*.parquet
+data/*.pbf
 data/*.state
 data/attractions_seed.json
+data/city_boundaries.json
 china_places.parquet
+data/viz_attractions.json
+data/memory.db*

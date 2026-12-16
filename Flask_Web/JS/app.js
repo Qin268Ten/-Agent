@@ -10,6 +10,8 @@ const TEXT = {
     failed: "出错",
     thinkingBubble: "正在分析需求并生成方案，请稍候…"
 };
+const HISTORY_POLL_INTERVAL_MS = 3000;   // 侧边栏历史轮询周期
+const HISTORY_IDLE_TICKS = 5;            // 空闲时隔几个周期刷新一次（约 15 秒）
 
 // ---- Tailwind 主题配置（需在 tailwind CDN 脚本之后、页面渲染前执行） ----
 tailwind.config = {
@@ -402,6 +404,7 @@ function renderResult(r) {
         "偏好：" + ((r.preferences && r.preferences.length) ? r.preferences.join("、") : "不限")
     ];
     if (r.must_visit && r.must_visit.length) overviewLines.push("必去景点：" + r.must_visit.join("、"));
+    if (r.scheduled_visits && r.scheduled_visits.length) overviewLines.push("指定日程：" + r.scheduled_visits.map((sv) => "第" + sv.day + "天 " + sv.name).join("、"));
     if (r.cost_summary && r.cost_summary.summary_text) overviewLines.push(r.cost_summary.summary_text);
     overviewLines.forEach((line) => overview.appendChild(el("p", "", line)));
 
@@ -555,6 +558,31 @@ function renderResult(r) {
 }
 
 // ---- 发送 / 恢复流程 ----
+function createThreadId() {
+    // 新会话由前端预分配 thread_id，便于侧边栏立即显示并高亮“进行中”
+    if (window.crypto && typeof window.crypto.randomUUID === "function") {
+        return window.crypto.randomUUID().replace(/-/g, "");
+    }
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+
+let historyIdleTicks = 0;  // 非生成状态下累计的轮询次数
+
+function tickHistory() {
+    if (document.hidden) return;
+    if (document.querySelector(".history-menu")) return;  // 不打断已展开的操作菜单
+    if (chatState.busy) {
+        historyIdleTicks = 0;
+        loadHistory();
+        return;
+    }
+    historyIdleTicks += 1;
+    if (historyIdleTicks >= HISTORY_IDLE_TICKS) {
+        historyIdleTicks = 0;
+        loadHistory();
+    }
+}
+
 async function handleSend() {
     if (chatState.busy) return;
     const input = $("chatInput");
@@ -566,15 +594,20 @@ async function handleSend() {
     appendUserMessage(text);
 
     const isResume = chatState.mode === "waiting" && chatState.threadId;
+    const prevThreadId = chatState.threadId;
+    if (!isResume) {
+        chatState.threadId = createThreadId();
+    }
     const typing = appendTypingBubble();
     chatState.busy = true;
     $("sendBtn").disabled = true;
     setStatusBadge(TEXT.thinking, "bg-yellow-100 dark:bg-yellow-500/15 text-yellow-700 dark:text-yellow-300");
+    loadHistory();
 
     try {
         const result = isResume
             ? await apiPost("/api/resume", { thread_id: chatState.threadId, answer: text })
-            : await apiPost("/api/plan", { query: text });
+            : await apiPost("/api/plan", { query: text, thread_id: chatState.threadId });
         removeTypingBubble();
 
         const data = result.data || {};
@@ -597,11 +630,13 @@ async function handleSend() {
             appendAiMessage("已为你生成 " + data.result.destination + " " + data.result.days + " 天行程方案。" + passText);
             loadHistory();
         } else {
+            if (!isResume) chatState.threadId = prevThreadId;
             const reason = data.reason || "请求失败，请稍后重试";
             setStatusBadge(TEXT.failed, "bg-red-100 dark:bg-red-500/15 text-red-700 dark:text-red-300");
             appendAiMessage("请求未通过：" + reason);
         }
     } catch (err) {
+        if (!isResume) chatState.threadId = prevThreadId;
         removeTypingBubble();
         setStatusBadge(TEXT.failed, "bg-red-100 dark:bg-red-500/15 text-red-700 dark:text-red-300");
         appendAiMessage("网络或服务异常：" + (err && err.message ? err.message : "未知错误"));
@@ -609,6 +644,7 @@ async function handleSend() {
         chatState.busy = false;
         $("sendBtn").disabled = false;
         typing.remove();
+        loadHistory();
     }
 }
 
@@ -676,6 +712,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // 右侧底部：导出当前方案为 PDF（浏览器打印 → 另存为 PDF）
     $("exportBtn").addEventListener("click", () => window.print());
+
+    // 侧边栏历史及时更新：生成中每 3 秒刷新；空闲约 15 秒一次；切回页面/窗口聚焦立即刷新
+    setInterval(tickHistory, HISTORY_POLL_INTERVAL_MS);
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) loadHistory();
+    });
+    window.addEventListener("focus", loadHistory);
 
     resetPanel();
     loadHistory();

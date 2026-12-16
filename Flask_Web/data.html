@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>景点数据可视化</title>
+    <link rel="stylesheet" href="CSS/data.css">
+</head>
+<body>
+    <header class="topbar">
+        <div class="topbar-title">
+            <h1>景点数据可视化</h1>
+            <p class="subtitle">数据格式：地点名字 · 景点名 · 风格 · 来源（第一数据源 Overture + 第二数据源 OSM 全量合并，可在下方表格增删改）</p>
+        </div>
+        <div class="kpis">
+            <div class="kpi">
+                <span class="kpi-value" id="kpiTotal">0</span>
+                <span class="kpi-label">景点总数</span>
+            </div>
+            <div class="kpi">
+                <span class="kpi-value" id="kpiLocations">0</span>
+                <span class="kpi-label">地点数</span>
+            </div>
+            <div class="kpi">
+                <span class="kpi-value" id="kpiStyles">0</span>
+                <span class="kpi-label">风格数</span>
+            </div>
+        </div>
+    </header>
+
+    <div class="filter-bar">
+        <label for="sourceFilter">数据源</label>
+        <select id="sourceFilter">
+            <option value="">全部数据源</option>
+            <option value="overture_places">第一数据源（Overture）</option>
+            <option value="osm">第二数据源（OSM）</option>
+            <option value="manual">手动新增</option>
+        </select>
+        <span class="hint" id="sourceStats"></span>
+    </div>
+
+    <main class="layout">
+        <section class="card">
+            <div class="card-head">
+                <h2>风格分布</h2>
+                <span class="hint">按风格统计当前数据源下的全部景点</span>
+            </div>
+            <div id="styleChart" class="chart-box"></div>
+        </section>
+
+        <section class="card">
+            <div class="card-head">
+                <h2>地点分布</h2>
+                <span class="hint">全部地点按数量降序（容器内滚动查看）</span>
+            </div>
+            <div id="locationChart" class="chart-box scrollable"></div>
+        </section>
+
+        <section class="card card-wide">
+            <div class="card-head">
+                <h2>地点 → 风格 关系（桑基图）</h2>
+                <span class="hint">输入并添加地点后显示该地点到各风格的流向；连线宽度表示景点数量，鼠标悬停线条显示具体数字</span>
+            </div>
+            <div class="sankey-tools">
+                <div class="loc-picker">
+                    <label for="sankeyLocationInput">地点</label>
+                    <input id="sankeyLocationInput" list="sankeyLocationOptions" placeholder="输入地点后回车或点击添加（可多个）" autocomplete="off">
+                    <datalist id="sankeyLocationOptions"></datalist>
+                    <button id="sankeyAddLocation" type="button" class="btn btn-sm btn-primary">添加</button>
+                </div>
+                <label>风格
+                    <select id="sankeyStyle">
+                        <option value="">全部风格</option>
+                    </select>
+                </label>
+                <label>排序
+                    <select id="sankeySort">
+                        <option value="count">按数量降序</option>
+                        <option value="name">按名称排序</option>
+                    </select>
+                </label>
+                <div id="sankeyChips" class="chips"></div>
+            </div>
+            <div id="sankeyChart" class="chart-box scrollable sankey-scroll"></div>
+        </section>
+
+        <section class="card card-wide">
+            <div class="card-head">
+                <h2>景点清单（可修改）</h2>
+                <div class="table-tools">
+                    <input id="searchInput" type="search" placeholder="搜索地点 / 景点 / 风格" autocomplete="off">
+                    <select id="styleFilter" aria-label="按风格筛选">
+                        <option value="">全部风格</option>
+                    </select>
+                </div>
+            </div>
+
+            <form id="addForm" class="add-form" autocomplete="off">
+                <input id="newLocation" placeholder="地点名字（如 北京）" maxlength="120">
+                <input id="newName" placeholder="景点名（如 故宫博物院）" maxlength="120">
+                <input id="newStyle" list="styleOptions" placeholder="风格（如 人文）" maxlength="120">
+                <datalist id="styleOptions"></datalist>
+                <button type="submit" class="btn btn-primary">新增景点</button>
+            </form>
+
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th class="col-index">#</th>
+                            <th>地点名字</th>
+                            <th>景点名</th>
+                            <th>风格</th>
+                            <th>来源</th>
+                            <th class="col-actions">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tableBody"></tbody>
+                </table>
+            </div>
+            <p class="empty" id="tableEmpty" hidden>暂无匹配的景点记录</p>
+            <div class="pagination">
+                <button id="prevPage" class="btn btn-sm" type="button">上一页</button>
+                <span id="pageInfo" class="page-info"></span>
+                <button id="nextPage" class="btn btn-sm" type="button">下一页</button>
+            </div>
+            <p class="status-line" id="statusLine"></p>
+        </section>
+    </main>
+
+    <div id="toast" class="toast" hidden></div>
+    <div id="sankeyTooltip" class="sankey-tooltip" hidden></div>
+    <script src="JS/data.js"></script>
+</body>
+</html>

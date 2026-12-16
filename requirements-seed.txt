@@ -2,3 +2,5 @@
 pyarrow==26.0.1
 numpy==2.4.6
 overturemaps==2.1.2
+# 第二数据源 OpenStreetMap 解析（解析 data/china-latest.osm.pbf）
+osmium==4.4.0

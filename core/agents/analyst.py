@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from core.agents.llm import invoke_structured, load_prompt
 from core.logging_setup import get_logger
+from core.memory import get_memory_hints
 from core.state import TripState, guard_update
 from core.tools.mock_api import find_attractions, suggest_destination
 
@@ -24,6 +25,11 @@ REQUIRED_FIELD_TITLES = {         # 必须追问的要素顺序与中文名
 }
 
 
+class ScheduledVisit(BaseModel):
+    day: int = Field(description="第几天，从 1 开始")
+    name: str = Field(description="景点名称")
+
+
 class TripElements(BaseModel):
     # 所有字段设为必填（允许 null）：qwen3.5 在字段带默认值时可能提前结束 JSON 输出导致漏字段
     destination: str | None = Field(description="目的地城市，未提及则为 null")
@@ -35,6 +41,7 @@ class TripElements(BaseModel):
     preferences: list[str] = Field(description="偏好标签列表，没有或说无所谓则为空数组")
     origin: str | None = Field(description="出发城市，未提及则为 null")
     must_visit: list[str] = Field(description="用户明确指定必去的景点名称列表，没有则为空数组")
+    scheduled_visits: list[ScheduledVisit] = Field(description="用户指定具体某天去的景点列表，如第三天去迪士尼填 [{\"day\": 3, \"name\": \"迪士尼\"}]，没有则为空数组")
     start_date: str | None = Field(description="出发日期 YYYY-MM-DD，未提及则为 null")
 
 
@@ -57,6 +64,16 @@ def _normalize(elements: TripElements) -> TripElements:
         elements.travelers = None
     elements.preferences = [p.strip() for p in (elements.preferences or []) if p and p.strip()]
     elements.must_visit = [" ".join(p.split()) for p in (elements.must_visit or []) if p and p.strip()]
+    scheduled, seen_scheduled = [], set()
+    for sv in elements.scheduled_visits or []:
+        name = " ".join(str(sv.name or "").split())
+        if not name or sv.day is None or int(sv.day) <= 0:
+            continue
+        if name.lower() in seen_scheduled:
+            continue
+        seen_scheduled.add(name.lower())
+        scheduled.append(ScheduledVisit(day=int(sv.day), name=name))
+    elements.scheduled_visits = scheduled
     if _parse_date(elements.start_date) is None:
         elements.start_date = None
     if elements.destination:
@@ -81,7 +98,33 @@ def _merge_existing(state: TripState, elements: TripElements) -> TripElements:
     existing_start = (state.get("dates") or {}).get("start")
     if existing_start:
         elements.start_date = existing_start
+    if state.get("scheduled_visits"):
+        elements.scheduled_visits = [ScheduledVisit(**sv) for sv in state["scheduled_visits"]]
     return elements
+
+
+def _apply_memory_defaults(elements: TripElements) -> None:
+    """跨会话偏好记忆：仅补全用户本次未提及的出发地/偏好/预算，不覆盖明确输入。"""
+    try:
+        hints = get_memory_hints()
+    except Exception as exc:
+        logger.warning("memory_hints_fail | error=%s", exc)
+        return
+    if not hints:
+        return
+    if not elements.origin and hints.get("origin"):
+        elements.origin = hints["origin"]
+        logger.info("memory_hit | field=origin value=%s", elements.origin)
+    if not elements.preferences and hints.get("preferences"):
+        elements.preferences = list(hints["preferences"])
+        logger.info("memory_hit | field=preferences value=%s", elements.preferences)
+    if elements.budget_total is None and not elements.budget_unlimited:
+        if hints.get("budget_unlimited"):
+            elements.budget_unlimited = True
+            logger.info("memory_hit | field=budget_unlimited value=True")
+        elif hints.get("budget_total") is not None:
+            elements.budget_total = float(hints["budget_total"])
+            logger.info("memory_hit | field=budget_total value=%s", elements.budget_total)
 
 
 def _missing_fields(elements: TripElements) -> list[str]:
@@ -100,11 +143,29 @@ def _build_question(missing: list[str]) -> str:
     return f"为了帮你规划行程，还需要补充：{titles}"
 
 
-def _resolve_must_visit(elements: TripElements) -> None:
-    """校验用户明确指定的必去景点：命中则规范为真实景点名，未命中则 interrupt 提示用户。"""
-    if not elements.must_visit or not elements.destination:
+def _resolve_visits(elements: TripElements) -> None:
+    """校验用户指定景点（必去 + 指定某天去）：命中则规范为真实景点名，未命中则 interrupt 提示用户。"""
+    if not elements.must_visit and not elements.scheduled_visits:
         return
-    resolved, missing = find_attractions(elements.destination, elements.must_visit)
+    if not elements.destination:
+        elements.must_visit = []
+        elements.scheduled_visits = []
+        return
+    raw_names: list[str] = []
+    for name in elements.must_visit + [sv.name for sv in elements.scheduled_visits]:
+        if name and name not in raw_names:
+            raw_names.append(name)
+    canonical: dict[str, str] = {}
+    resolved: list[str] = []
+    missing: list[str] = []
+    for name in raw_names:
+        hits, _ = find_attractions(elements.destination, [name])
+        if hits:
+            canonical[name] = hits[0]
+            if hits[0] not in resolved:
+                resolved.append(hits[0])
+        else:
+            missing.append(name)
     while missing:
         question = f"未找到以下景点：{'、'.join(missing)}。请核对名称、换一个景点，或回复“继续”忽略。"
         logger.info("must_visit_missing | destination=%s missing=%s resolved=%s",
@@ -112,15 +173,24 @@ def _resolve_must_visit(elements: TripElements) -> None:
         answer = str(interrupt({"question": question, "missing_attractions": missing}) or "").strip()
         if not answer or any(k in answer for k in MUST_VISIT_IGNORE_KEYWORDS):
             break
-        new_resolved, new_missing = find_attractions(elements.destination, [answer])
-        if new_resolved:
-            for name in new_resolved:
-                if name not in resolved:
-                    resolved.append(name)
-            missing = new_missing
+        hits, _ = find_attractions(elements.destination, [answer])
+        if hits:
+            canonical[missing[0]] = hits[0]
+            if hits[0] not in resolved:
+                resolved.append(hits[0])
+            missing = missing[1:]
         else:
-            missing = [answer]
+            missing = [answer] + missing[1:]
     elements.must_visit = resolved
+    scheduled: list[dict] = []
+    for sv in elements.scheduled_visits:
+        name = canonical.get(sv.name)
+        if not name or any(item["name"] == name for item in scheduled):
+            continue
+        scheduled.append({"day": sv.day, "name": name})
+        if name not in elements.must_visit:
+            elements.must_visit.append(name)
+    elements.scheduled_visits = scheduled
 
 
 def _build_dates(start_date: str | None, days: int) -> dict:
@@ -144,6 +214,7 @@ def analyst_node(state: TripState) -> dict:
     elements = _merge_existing(state, _normalize(
         invoke_structured(TripElements, system_prompt, _build_user_prompt(query))
     ))
+    _apply_memory_defaults(elements)
     while True:
         missing = _missing_fields(elements)
         if not missing:
@@ -157,6 +228,7 @@ def analyst_node(state: TripState) -> dict:
         elements = _merge_existing(state, _normalize(
             invoke_structured(TripElements, system_prompt, _build_user_prompt(query))
         ))
+        _apply_memory_defaults(elements)
 
     # 应用默认值与兜底规则
     if not elements.destination and elements.destination_unspecified and elements.origin:
@@ -170,7 +242,14 @@ def analyst_node(state: TripState) -> dict:
         elements.budget_total = BUDGET_UNLIMITED
     if not elements.preferences:
         elements.preferences = []
-    _resolve_must_visit(elements)
+    _resolve_visits(elements)
+    if elements.scheduled_visits:
+        days = int(elements.days)
+        valid = [sv for sv in elements.scheduled_visits if 1 <= sv["day"] <= days]
+        if len(valid) < len(elements.scheduled_visits):
+            logger.warning("scheduled_day_out_of_range | days=%d scheduled=%s valid=%s",
+                           days, elements.scheduled_visits, valid)
+        elements.scheduled_visits = valid
 
     updates = {
         "destination": elements.destination,
@@ -181,13 +260,14 @@ def analyst_node(state: TripState) -> dict:
         "preferences": elements.preferences,
         "origin": elements.origin,
         "must_visit": elements.must_visit,
+        "scheduled_visits": elements.scheduled_visits,
         "missing_info": [],
         "interrupt_question": "",  # 保留为空：问题文本通过 interrupt 载荷返回
     }
     logger.info(
-        "done | destination=%s days=%s budget_total=%s travelers=%s preferences=%s origin=%s must_visit=%s dates=%s",
+        "done | destination=%s days=%s budget_total=%s travelers=%s preferences=%s origin=%s must_visit=%s scheduled_visits=%s dates=%s",
         updates["destination"], updates["days"], updates["budget_total"],
         updates["travelers"], updates["preferences"], updates["origin"], updates["must_visit"],
-        updates["dates"],
+        updates["scheduled_visits"], updates["dates"],
     )
     return guard_update("analyst", updates, state)

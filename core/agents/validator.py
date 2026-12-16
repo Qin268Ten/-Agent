@@ -59,6 +59,16 @@ def validate_route(state: TripState) -> ValidationOutput:
         if required_name and required_name not in seen_across_days:
             issues.append(f"未安排用户指定景点：{required_name}")
 
+    for scheduled in state.get("scheduled_visits") or []:
+        day = int(scheduled.get("day", 0))
+        name = scheduled.get("name", "")
+        if not name:
+            continue
+        plan = plan_by_day.get(day)
+        day_names = {item.get("name", "") for item in (plan or {}).get("items", [])}
+        if name not in day_names:
+            issues.append(f"未按要求在第{day}天安排景点：{name}")
+
     nights = max(days - 1, 0)
     hotel_options = state.get("hotel_options") or []
     transport_options = state.get("transport_options") or []
@@ -104,6 +114,7 @@ def validator_node(state: TripState) -> dict:
         "validation_reason": output.reason,
         "retry_count": retry_count,
         "final_warning": final_warning,
+        "validated_revision": int(state.get("plan_revision", 0)),
     }
     logger.info("done | result=%s | reason=%s | retry_count=%d | final_warning=%s",
                 output.result, output.reason or "无", retry_count, final_warning or "无")
